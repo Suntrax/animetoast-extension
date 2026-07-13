@@ -1,7 +1,6 @@
 package com.blissless.animetoast
 
 import android.util.Log
-import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -63,21 +62,25 @@ object AnimeToastScraper {
      * @return {"episodes": [{"number":"1","langs":["sub","dub"]}, ...]}
      *         or {"error": "..."}
      */
-    fun listEpisodes(animeName: String?, anilistId: String?): Map<String, Any> {
-        Log.d(TAG, "listEpisodes: animeName=$animeName anilistId=$anilistId")
+    fun listEpisodes(animeName: String?, animeRomaji: String?, anilistId: String?): Map<String, Any> {
+        Log.d(TAG, "listEpisodes: animeName=$animeName animeRomaji=$animeRomaji anilistId=$anilistId")
 
-        if (animeName.isNullOrBlank()) {
+        // Prefer romaji for search (animetoast.cc tends to use romaji titles),
+        // fall back to the english name.
+        val searchName = animeRomaji?.takeIf { it.isNotBlank() }
+            ?: animeName?.takeIf { it.isNotBlank() }
+        if (searchName == null) {
             return mapOf("error" to "No anime name provided.")
         }
 
         // Search for both Ger Sub and Ger Dub posts
-        val subSlug = searchPost(animeName, "Ger Sub")
-        val dubSlug = searchPost(animeName, "Ger Dub")
+        val subSlug = searchPost(searchName, "Ger Sub")
+        val dubSlug = searchPost(searchName, "Ger Dub")
 
         Log.d(TAG, "slugs: sub=$subSlug, dub=$dubSlug")
 
         if (subSlug == null && dubSlug == null) {
-            return mapOf("error" to "No anime found for '$animeName' (tried Ger Sub and Ger Dub).")
+            return mapOf("error" to "No anime found for '$searchName' (tried Ger Sub and Ger Dub).")
         }
 
         // Fetch episode lists for both
@@ -85,7 +88,7 @@ object AnimeToastScraper {
         val dubEpisodes = if (dubSlug != null) parseEpisodeList(dubSlug) else emptySet()
 
         if (subEpisodes.isEmpty() && dubEpisodes.isEmpty()) {
-            return mapOf("error" to "No episodes found for '$animeName'.")
+            return mapOf("error" to "No episodes found for '$searchName'.")
         }
 
         // Merge: for each episode number, list which langs have it
@@ -117,33 +120,17 @@ object AnimeToastScraper {
      */
     fun retrieveStream(
         animeName: String?,
+        animeRomaji: String?,
         anilistId: String?,
         episode: String,
         lang: String,
     ): Map<String, Any> {
-        Log.d(TAG, "retrieveStream: animeName=$animeName ep=$episode lang=$lang")
+        Log.d(TAG, "retrieveStream: animeName=$animeName animeRomaji=$animeRomaji ep=$episode lang=$lang")
 
-        // If animeName is missing, look it up from AniList using the anilistId.
-        // The Tensei main app calls retrieveStream with only anilistId + episode
-        // + lang (no anime name), so we need this fallback.
-        val resolvedName = if (animeName.isNullOrBlank()) {
-            if (anilistId.isNullOrBlank()) {
-                return mapOf("error" to "Anime name or AniList ID is required for stream retrieval.")
-            }
-            val lookedUp = try {
-                lookupAniListTitle(anilistId)
-            } catch (e: Exception) {
-                Log.w(TAG, "AniList title lookup failed: ${e.message}")
-                null
-            }
-            if (lookedUp.isNullOrBlank()) {
-                return mapOf("error" to "Could not resolve anime name from AniList ID $anilistId.")
-            }
-            Log.d(TAG, "resolved anime name from AniList: $lookedUp")
-            lookedUp
-        } else {
-            animeName
-        }
+        // Prefer romaji for search, fall back to english name
+        val resolvedName = animeRomaji?.takeIf { it.isNotBlank() }
+            ?: animeName?.takeIf { it.isNotBlank() }
+            ?: return mapOf("error" to "Anime name is required for stream retrieval.")
 
         val requestedLang = if (lang == "dub") "Ger Dub" else "Ger Sub"
         val otherLang = if (lang == "dub") "Ger Sub" else "Ger Dub"
@@ -227,10 +214,10 @@ object AnimeToastScraper {
      *
      * Each value is a pipe-encoded URL (m3u8 + headers) for VLC/mpv/Kodi.
      */
-    fun listAllStreams(animeName: String?, anilistId: String?): Map<String, Any> {
-        Log.d(TAG, "listAllStreams: animeName=$animeName anilistId=$anilistId")
+    fun listAllStreams(animeName: String?, animeRomaji: String?, anilistId: String?): Map<String, Any> {
+        Log.d(TAG, "listAllStreams: animeName=$animeName animeRomaji=$animeRomaji anilistId=$anilistId")
 
-        val episodesResult = listEpisodes(animeName, anilistId)
+        val episodesResult = listEpisodes(animeName, animeRomaji, anilistId)
         if (episodesResult.containsKey("error")) return episodesResult
 
         @Suppress("UNCHECKED_CAST")
@@ -247,7 +234,7 @@ object AnimeToastScraper {
 
             for (lang in langs) {
                 try {
-                    val streamResult = retrieveStream(animeName, anilistId, epNumStr, lang)
+                    val streamResult = retrieveStream(animeName, animeRomaji, anilistId, epNumStr, lang)
                     val url = streamResult["url"] as? String
                     if (url != null) {
                         val headers = mapOf(
@@ -507,38 +494,6 @@ object AnimeToastScraper {
     }
 
     // =========================================================================
-    // AniList title lookup
-    // =========================================================================
-
-    /**
-     * Look up the English (or romaji) title for an AniList anime ID.
-     *
-     * The Tensei main app calls Mode B (retrieveStream) with only
-     * `anilistId` + `episode` + `lang` — no anime name. We use this
-     * fallback to resolve the title so we can search animetoast.cc.
-     */
-    private fun lookupAniListTitle(anilistId: String): String? {
-        val query = """
-            query (${'$'}id: Int) {
-              Media(id: ${'$'}id, type: ANIME) {
-                title { english romaji }
-              }
-            }
-        """.trimIndent()
-        val payload = JSONObject().apply {
-            put("query", query)
-            put("variables", JSONObject().apply { put("id", anilistId.toIntOrNull() ?: return null) })
-        }.toString()
-
-        val body = httpPostJson("https://graphql.anilist.co", payload)
-        val data = JSONObject(body)
-        val title = data.getJSONObject("data").getJSONObject("Media").getJSONObject("title")
-        return title.optString("english", "").ifBlank {
-            title.optString("romaji", "").ifBlank { null }
-        }
-    }
-
-    // =========================================================================
     // HTTP helpers
     // =========================================================================
 
@@ -565,29 +520,6 @@ object AnimeToastScraper {
             setRequestProperty("Referer", referer ?: "$BASE/")
         }
         try {
-            val code = conn.responseCode
-            if (code in 200..299) {
-                return conn.inputStream.bufferedReader().use { it.readText() }
-            }
-            val err = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-            throw IOException("HTTP $code for $urlStr${if (err.isNotBlank()) ": ${err.take(200)}" else ""}")
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    private fun httpPostJson(urlStr: String, jsonBody: String): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("User-Agent", UA)
-            setRequestProperty("Accept", "application/json, */*;q=0.8")
-            setRequestProperty("Content-Type", "application/json")
-            doOutput = true
-        }
-        try {
-            conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             if (code in 200..299) {
                 return conn.inputStream.bufferedReader().use { it.readText() }

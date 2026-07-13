@@ -50,6 +50,7 @@ class ScraperProvider : ContentProvider() {
         if (uriMatcher.match(uri) != CODE_SCRAPES) return null
 
         val animeName = uri.getQueryParameter("anime")
+        val animeRomaji = uri.getQueryParameter("animeRomaji")
         val anilistId = uri.getQueryParameter("anilistId")
         val episode = uri.getQueryParameter("episode")
         val lang = uri.getQueryParameter("lang")
@@ -60,16 +61,16 @@ class ScraperProvider : ContentProvider() {
         try {
             val result: Map<String, Any> = when {
                 !episode.isNullOrBlank() && !lang.isNullOrBlank() -> {
-                    Log.d(TAG, "mode=stream anilistId=$anilistId ep=$episode lang=$lang")
-                    AnimeToastScraper.retrieveStream(animeName, anilistId, episode, lang)
+                    Log.d(TAG, "mode=stream anilistId=$anilistId ep=$episode lang=$lang anime=$animeName romaji=$animeRomaji")
+                    AnimeToastScraper.retrieveStream(animeName, animeRomaji, anilistId, episode, lang)
                 }
                 mode == "episode_map" -> {
-                    Log.d(TAG, "mode=episode_map anime=$animeName anilistId=$anilistId")
-                    AnimeToastScraper.listAllStreams(animeName, anilistId)
+                    Log.d(TAG, "mode=episode_map anime=$animeName romaji=$animeRomaji anilistId=$anilistId")
+                    AnimeToastScraper.listAllStreams(animeName, animeRomaji, anilistId)
                 }
                 else -> {
-                    Log.d(TAG, "mode=list anime=$animeName anilistId=$anilistId")
-                    AnimeToastScraper.listEpisodes(animeName, anilistId)
+                    Log.d(TAG, "mode=list anime=$animeName romaji=$animeRomaji anilistId=$anilistId")
+                    AnimeToastScraper.listEpisodes(animeName, animeRomaji, anilistId)
                 }
             }
 
