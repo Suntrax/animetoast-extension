@@ -13,15 +13,15 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.blissless.tensei_extension_template"
+    namespace = "com.blissless.animetoast"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.blissless.tensei_extension_template"
+        applicationId = "com.blissless.animetoast"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "1.0.0"
+        versionName = "1.0"
     }
 
     signingConfigs {
